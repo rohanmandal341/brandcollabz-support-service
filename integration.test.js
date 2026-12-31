@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { verifyWebhook, signIdentity, eventSummary } from './integration.js';
+
+test('signature verification rejects tampering', () => {
+  const raw = Buffer.from('{"event":"chat:start"}');
+  const sig = createHmac('sha1','secret').update(raw).digest('hex');
+  assert.equal(verifyWebhook('secret',raw,sig),true);
+  assert.equal(verifyWebhook('other',raw,sig),false);
+  assert.equal(verifyWebhook('secret',Buffer.from('{}'),sig),false);
+});
+test('identity HMAC uses the exact user ID', () => {
+  assert.equal(signIdentity('key','user'),createHmac('sha256','key').update('user').digest('hex'));
+});
+test('transcript only records a reply when an agent sent a message', () => {
+  const chat = { id:'id', visitor:{email:'USER@example.com'}, messages:[{sender:{t:'s'},type:'msg',msg:'Bot'}] };
+  assert.equal(eventSummary({event:'chat:transcript_created',chat}).agentReplied,false);
+  chat.messages.push({sender:{t:'a'},type:'msg',msg:'Hello'});
+  assert.equal(eventSummary({event:'chat:transcript_created',chat}).agentReplied,true);
+  assert.equal(eventSummary({event:'chat:transcript_created',chat}).email,'user@example.com');
+});
