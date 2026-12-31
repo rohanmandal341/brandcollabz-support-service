@@ -13,6 +13,8 @@ const supportUrl = env.SUPPORT_URL || 'https://brandcollabz.in/';
 const chatIds = [...new Set((env.TELEGRAM_CHAT_IDS || '').split(',').map(v => v.trim()).filter(Boolean))];
 const callTargets = [...new Set((env.SUPPORT_CALL_TARGETS || "").split(",").map(v => v.trim()).filter(Boolean))];
 const maxDailyCalls = Math.max(0,Math.min(100,Number(env.SUPPORT_MAX_DAILY_CALLS || 10) || 0));
+const maxReplyEmails = Math.max(1,Math.min(20,Math.floor(Number(env.SUPPORT_MAX_REPLY_EMAILS_PER_DAY || 5)) || 5));
+const emailReady = Boolean(db && env.TAWK_API_KEY && env.TAWK_WEBHOOK_SECRET && env.RESEND_API_KEY && env.SUPPORT_FROM);
 let busy = false;
 
 class HttpError extends Error {
@@ -74,10 +76,24 @@ async function queueEvent(raw, eventId) {
         await enqueue('call:'+summary.chatId+':'+target,'call',target,summary.chatId);
       }
     }
-    if (summary.type === 'chat:transcript_created' && summary.agentReplied && summary.email && env.RESEND_API_KEY && env.TAWK_API_KEY) {
-      const known = await client.query('SELECT 1 FROM support_identity WHERE email_hash=$1 AND last_seen_at > now() - interval \'30 days\'', [emailHash(summary.email)]);
-      if (known.rowCount) await enqueue('reply:'+summary.chatId,'email',summary.email,
-        'Hi, BrandCollabz Support has replied to your conversation. Open the chat on '+supportUrl+' to continue.\n\nRegards,\nBrandCollabz Support');
+    if (summary.type === 'ticket:create' && env.TELEGRAM_BOT_TOKEN) {
+      for (const chatId of chatIds) await enqueue('ticket:'+summary.chatId+':'+chatId,'telegram',chatId,
+        'New BrandCollabz support ticket. Open your Tawk.to inbox to reply.');
+    }
+    if (summary.type === 'chat:transcript_created' && summary.agentReplied && summary.email && emailReady) {
+      const key = emailHash(summary.email);
+      const known = await client.query("SELECT email_hash FROM support_identity WHERE email_hash=$1 AND last_seen_at > now()-interval '30 days' FOR UPDATE", [key]);
+      const notificationId = 'reply:'+summary.chatId;
+      const prior = await client.query('SELECT 1 FROM support_notification WHERE id=$1',[digest(notificationId)]);
+      if (known.rowCount && !prior.rowCount) {
+        const reserved = await client.query(`UPDATE support_identity
+          SET notice_count=CASE WHEN notice_day=(now() AT TIME ZONE 'Asia/Kolkata')::date THEN notice_count+1 ELSE 1 END,
+              notice_day=(now() AT TIME ZONE 'Asia/Kolkata')::date
+          WHERE email_hash=$1 AND (notice_day IS DISTINCT FROM (now() AT TIME ZONE 'Asia/Kolkata')::date OR notice_count<$2)
+          RETURNING email_hash`, [key,maxReplyEmails]);
+        if (reserved.rowCount) await enqueue(notificationId,'email',summary.email,
+          'Hi, BrandCollabz Support has replied to your conversation. Open the chat on '+supportUrl+' to continue.\n\nRegards,\nBrandCollabz Support');
+      }
     }
     await client.query('COMMIT');
   } catch (err) { await client.query('ROLLBACK'); throw err; }
@@ -146,7 +162,7 @@ const server = http.createServer(async (req,res) => {
     }
     if (req.method==='OPTIONS') { res.writeHead(origin && origins.has(origin)?204:403); return res.end(); }
     const path = new URL(req.url,'http://localhost').pathname;
-    if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok',identityConfigured:Boolean(env.TAWK_API_KEY),databaseConfigured:Boolean(db),webhookConfigured:Boolean(env.TAWK_WEBHOOK_SECRET)});
+    if (req.method==='GET' && path==='/health') return json(res,200,{status:'ok',identityConfigured:Boolean(env.TAWK_API_KEY),databaseConfigured:Boolean(db),webhookConfigured:Boolean(env.TAWK_WEBHOOK_SECRET),emailConfigured:emailReady});
     if (req.method==='POST' && path==='/api/v1/support/identity') {
       const user = await identity(req);
       if (!env.TAWK_API_KEY) throw new HttpError(503,'Tawk.to identity key is not configured');
@@ -165,7 +181,7 @@ const server = http.createServer(async (req,res) => {
       await identity(req,true);
       const events = db ? (await db.query("SELECT event_type,count(*)::int AS count FROM support_event WHERE created_at>now()-interval '7 days' GROUP BY event_type")).rows : [];
       const notifications = db ? (await db.query("SELECT kind,status,count(*)::int AS count FROM support_notification WHERE created_at>now()-interval '7 days' GROUP BY kind,status")).rows : [];
-      return json(res,200,{databaseConfigured:Boolean(db),identityConfigured:Boolean(env.TAWK_API_KEY),webhookConfigured:Boolean(env.TAWK_WEBHOOK_SECRET),telegramConfigured:Boolean(env.TELEGRAM_BOT_TOKEN && chatIds.length),emailConfigured:Boolean(env.RESEND_API_KEY),callsConfigured:Boolean(env.SUPPORT_CALLER_URL && env.SUPPORT_CALLER_SECRET && callTargets.length),events,notifications});
+      return json(res,200,{databaseConfigured:Boolean(db),identityConfigured:Boolean(env.TAWK_API_KEY),webhookConfigured:Boolean(env.TAWK_WEBHOOK_SECRET),telegramConfigured:Boolean(env.TELEGRAM_BOT_TOKEN && chatIds.length),emailConfigured:emailReady,callsConfigured:Boolean(env.SUPPORT_CALLER_URL && env.SUPPORT_CALLER_SECRET && callTargets.length),events,notifications});
     }
     return json(res,404,{message:'Not found'});
   } catch(err) {

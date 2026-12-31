@@ -2,6 +2,8 @@ CREATE TABLE IF NOT EXISTS support_identity (
     email_hash text PRIMARY KEY,
     last_seen_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE support_identity ADD COLUMN IF NOT EXISTS notice_day date;
+ALTER TABLE support_identity ADD COLUMN IF NOT EXISTS notice_count integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS support_event (
     event_id text PRIMARY KEY,
     event_type text NOT NULL,

@@ -26,3 +26,5 @@ Use the Tawk.to app/dashboard for new replies and assignments. The BrandCollabz 
 The integration deletes its event records, notification records and stale email hashes after 30 days. Provider transcripts remain in Tawk.to. Configure R2 only if you later need independent attachment archives.
 
 Optional call alerts use the existing caller service (SUPPORT_CALLER_URL and SUPPORT_CALLER_SECRET), comma-separated SUPPORT_CALL_TARGETS and SUPPORT_MAX_DAILY_CALLS. Call alerts are queued only for visitor-initiated chat starts, with an IST daily cap. Native Tawk.to push notifications work independently of this integration.
+
+Automated reply notices deduplicate by conversation and cap at five per verified creator per IST day by default (SUPPORT_MAX_REPLY_EMAILS_PER_DAY). The admin marks reply email configuration ready only when database, Tawk identity and webhook keys, sender and Resend credentials are present. Actual successful provider submissions appear separately as SENT.
