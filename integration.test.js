@@ -16,7 +16,9 @@ test('identity HMAC uses the exact user ID', () => {
 test('transcript only records a reply when an agent sent a message', () => {
   const chat = { id:'id', visitor:{email:'USER@example.com'}, messages:[{sender:{t:'s'},type:'msg',msg:'Bot'}] };
   assert.equal(eventSummary({event:'chat:transcript_created',chat}).agentReplied,false);
-  chat.messages.push({sender:{t:'a'},type:'msg',msg:'Hello'});
+  chat.messages.push({sender:{t:'a',n:'Rohan'},type:'msg',msg:'Hello'});
+  chat.messages.push({sender:{t:'a',n:'Aditya'},type:'msg',msg:'How can I help?'});
+  assert.equal(eventSummary({event:'chat:transcript_created',chat}).firstAgentName,'Rohan');
   assert.equal(eventSummary({event:'chat:transcript_created',chat}).agentReplied,true);
   assert.equal(eventSummary({event:'chat:transcript_created',chat}).email,'user@example.com');
 });

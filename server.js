@@ -92,7 +92,7 @@ async function queueEvent(raw, eventId) {
           WHERE email_hash=$1 AND (notice_day IS DISTINCT FROM (now() AT TIME ZONE 'Asia/Kolkata')::date OR notice_count<$2)
           RETURNING email_hash`, [key,maxReplyEmails]);
         if (reserved.rowCount) await enqueue(notificationId,'email',summary.email,
-          'Hi, BrandCollabz Support has replied to your conversation. Open the chat on '+supportUrl+' to continue.\n\nRegards,\nBrandCollabz Support');
+          'Hi,\n\n'+summary.firstAgentName+' has joined your support conversation to assist you. You can open the chat on '+supportUrl+' to view the response and continue the conversation.\n\nRegards,\nBrandCollabz Support');
       }
     }
     await client.query('COMMIT');
@@ -127,7 +127,7 @@ async function dispatch() {
           response = await fetch('https://api.resend.com/emails', {
             method:'POST', headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':item.id},
             signal:AbortSignal.timeout(10000),
-            body:JSON.stringify({from:env.SUPPORT_FROM,to:[item.destination],subject:'BrandCollabz Support replied',text:item.body})
+            body:JSON.stringify({from:env.SUPPORT_FROM,to:[item.destination],subject:'Your BrandCollabz support agent has joined',text:item.body})
           });
         }
         if (!response.ok) throw new Error('Provider rejected request');
