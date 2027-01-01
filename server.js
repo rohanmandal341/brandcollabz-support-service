@@ -82,10 +82,12 @@ async function queueEvent(raw, eventId) {
     }
     if (summary.type === 'chat:transcript_created' && summary.agentReplied && summary.email && emailReady) {
       const key = emailHash(summary.email);
-      const known = await client.query("SELECT email_hash FROM support_identity WHERE email_hash=$1 AND last_seen_at > now()-interval '30 days' FOR UPDATE", [key]);
+      // A signed transcript with an actual agent reply authorizes a generic
+      // notification for guests as well as authenticated visitors.
+      await client.query("INSERT INTO support_identity(email_hash) VALUES ($1) ON CONFLICT(email_hash) DO UPDATE SET last_seen_at=now()", [key]);
       const notificationId = 'reply:'+summary.chatId;
       const prior = await client.query('SELECT 1 FROM support_notification WHERE id=$1',[digest(notificationId)]);
-      if (known.rowCount && !prior.rowCount) {
+      if (!prior.rowCount) {
         const reserved = await client.query(`UPDATE support_identity
           SET notice_count=CASE WHEN notice_day=(now() AT TIME ZONE 'Asia/Kolkata')::date THEN notice_count+1 ELSE 1 END,
               notice_day=(now() AT TIME ZONE 'Asia/Kolkata')::date

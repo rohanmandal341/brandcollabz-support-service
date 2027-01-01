@@ -22,3 +22,14 @@ test('transcript only records a reply when an agent sent a message', () => {
   assert.equal(eventSummary({event:'chat:transcript_created',chat}).agentReplied,true);
   assert.equal(eventSummary({event:'chat:transcript_created',chat}).email,'user@example.com');
 });
+
+test('guest transcript includes a valid recipient only after actual agent reply', () => {
+  const chat = {id:'guest-chat', visitor:{email:' Guest@example.com '}, messages:[]};
+  assert.equal(eventSummary({event:'chat:transcript_created',chat}).agentReplied,false);
+  chat.messages.push({sender:{t:'a',n:'Support'},type:'msg',msg:'Welcome'});
+  const summary = eventSummary({event:'chat:transcript_created',chat});
+  assert.equal(summary.email,'guest@example.com');
+  assert.equal(summary.agentReplied,true);
+  chat.visitor.email = 'invalid-address';
+  assert.equal(eventSummary({event:'chat:transcript_created',chat}).email,'');
+});

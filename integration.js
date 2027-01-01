@@ -15,11 +15,12 @@ export function eventSummary(event) {
   const visitor = chat.visitor || event.visitor || {};
   const messages = Array.isArray(chat.messages) ? chat.messages : [];
   const firstAgent = messages.find(m => m.sender?.t === 'a' && m.type === 'msg' && typeof m.msg === 'string' && m.msg.trim());
+  const email = typeof visitor.email === 'string' ? visitor.email.trim().toLowerCase() : '';
   return {
     type: event.event,
     chatId: String(event.chatId || chat.id || event.ticketId || event.ticket?.id || '').slice(0, 160),
     name: String(visitor.name || 'Visitor').slice(0, 100),
-    email: typeof visitor.email === 'string' ? visitor.email.trim().toLowerCase() : '',
+    email: email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '',
     agentReplied: Boolean(firstAgent),
     firstAgentName: firstAgent ? String(firstAgent.sender.n || "A BrandCollabz support agent").replace(/[\r\n\t]+/g, " ").trim().slice(0, 100) || "A BrandCollabz support agent" : null,
     visitorStarted: event.message?.sender?.type === 'visitor',
