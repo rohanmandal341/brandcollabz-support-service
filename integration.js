@@ -10,6 +10,11 @@ export function verifyWebhook(secret, raw, signature) {
   return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
 }
 
+export function isOnboardedAccount(user) {
+  return (user?.isEmailVerified ?? user?.emailVerified) === true &&
+    (user?.onboardingComplete ?? user?.profileCompleted) === true;
+}
+
 export function eventSummary(event) {
   const chat = event.chat || {};
   const visitor = chat.visitor || event.visitor || {};

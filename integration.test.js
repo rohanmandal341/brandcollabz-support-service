@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { verifyWebhook, signIdentity, eventSummary } from './integration.js';
+import { verifyWebhook, signIdentity, eventSummary, isOnboardedAccount } from './integration.js';
 
 test('signature verification rejects tampering', () => {
   const raw = Buffer.from('{"event":"chat:start"}');
@@ -32,4 +32,13 @@ test('guest transcript includes a valid recipient only after actual agent reply'
   assert.equal(summary.agentReplied,true);
   chat.visitor.email = 'invalid-address';
   assert.equal(eventSummary({event:'chat:transcript_created',chat}).email,'');
+});
+
+test('only verified onboarded accounts qualify for reply notices', () => {
+  assert.equal(isOnboardedAccount({isEmailVerified:true,onboardingComplete:true}),true);
+  assert.equal(isOnboardedAccount({emailVerified:true,profileCompleted:true}),true);
+  assert.equal(isOnboardedAccount({isEmailVerified:true,onboardingComplete:false}),false);
+  assert.equal(isOnboardedAccount({isEmailVerified:false,onboardingComplete:true}),false);
+  assert.equal(isOnboardedAccount({emailVerified:true}),false);
+  assert.equal(isOnboardedAccount({}),false);
 });

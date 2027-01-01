@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import pg from 'pg';
-import { signIdentity, verifyWebhook, eventSummary } from './integration.js';
+import { signIdentity, verifyWebhook, eventSummary, isOnboardedAccount } from './integration.js';
 
 const env = process.env;
 const origins = new Set((env.ALLOWED_ORIGINS || 'https://brandcollabz.in').split(',').map(v => v.trim()));
@@ -48,7 +48,7 @@ async function identity(req, admin = false) {
     throw new HttpError(403, 'Verified account required');
   const roles = Array.isArray(user.roles) ? user.roles.map(v => String(v).toUpperCase()) : [];
   if (admin && !roles.includes('ADMIN')) throw new HttpError(403, 'Admin access required');
-  return { id: String(user.id), email: String(user.email).trim().toLowerCase(), name: String(user.name || user.fullName || 'Creator').slice(0, 100) };
+  return { id: String(user.id), email: String(user.email).trim().toLowerCase(), name: String(user.name || user.fullName || 'Creator').slice(0, 100), onboarded: isOnboardedAccount(user) };
 }
 async function queueEvent(raw, eventId) {
   if (!db) throw new HttpError(503, 'Database not configured');
@@ -82,16 +82,13 @@ async function queueEvent(raw, eventId) {
     }
     if (summary.type === 'chat:transcript_created' && summary.agentReplied && summary.email && emailReady) {
       const key = emailHash(summary.email);
-      // A signed transcript with an actual agent reply authorizes a generic
-      // notification for guests as well as authenticated visitors.
-      await client.query("INSERT INTO support_identity(email_hash) VALUES ($1) ON CONFLICT(email_hash) DO UPDATE SET last_seen_at=now()", [key]);
       const notificationId = 'reply:'+summary.chatId;
       const prior = await client.query('SELECT 1 FROM support_notification WHERE id=$1',[digest(notificationId)]);
       if (!prior.rowCount) {
         const reserved = await client.query(`UPDATE support_identity
           SET notice_count=CASE WHEN notice_day=(now() AT TIME ZONE 'Asia/Kolkata')::date THEN notice_count+1 ELSE 1 END,
               notice_day=(now() AT TIME ZONE 'Asia/Kolkata')::date
-          WHERE email_hash=$1 AND (notice_day IS DISTINCT FROM (now() AT TIME ZONE 'Asia/Kolkata')::date OR notice_count<$2)
+          WHERE email_hash=$1 AND onboarded_verified_at > now()-interval '30 days' AND (notice_day IS DISTINCT FROM (now() AT TIME ZONE 'Asia/Kolkata')::date OR notice_count<$2)
           RETURNING email_hash`, [key,maxReplyEmails]);
         if (reserved.rowCount) await enqueue(notificationId,'email',summary.email,
           'Hi,\n\n'+summary.firstAgentName+' has joined your support conversation to assist you. You can open the chat on '+supportUrl+' to view the response and continue the conversation.\n\nRegards,\nBrandCollabz Support');
@@ -125,7 +122,12 @@ async function dispatch() {
             body:JSON.stringify({targets:[item.destination],ticketCode:item.body,reason:'New Tawk.to support chat'})
           });
         } else {
-          if (!env.RESEND_API_KEY) throw new Error('Email disabled');
+          if (!emailReady) throw new Error('Email disabled');
+          const eligible = await db.query("SELECT 1 FROM support_identity WHERE email_hash=$1 AND onboarded_verified_at > now()-interval '30 days'", [emailHash(item.destination)]);
+          if (!eligible.rowCount) {
+            await db.query("UPDATE support_notification SET status='FAILED',destination='',body='',lease_until=NULL WHERE id=$1",[item.id]);
+            continue;
+          }
           response = await fetch('https://api.resend.com/emails', {
             method:'POST', headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':item.id},
             signal:AbortSignal.timeout(10000),
@@ -168,7 +170,9 @@ const server = http.createServer(async (req,res) => {
     if (req.method==='POST' && path==='/api/v1/support/identity') {
       const user = await identity(req);
       if (!env.TAWK_API_KEY) throw new HttpError(503,'Tawk.to identity key is not configured');
-      if (db) await db.query('INSERT INTO support_identity(email_hash) VALUES ($1) ON CONFLICT(email_hash) DO UPDATE SET last_seen_at=now()', [emailHash(user.email)]);
+      if (db) await db.query(
+        'INSERT INTO support_identity(email_hash,onboarded_verified_at) VALUES ($1,CASE WHEN $2 THEN now() ELSE NULL END) ON CONFLICT(email_hash) DO UPDATE SET last_seen_at=now(),onboarded_verified_at=EXCLUDED.onboarded_verified_at',
+        [emailHash(user.email),user.onboarded]);
       return json(res,200,{userId:user.id,email:user.email,name:user.name,hash:signIdentity(env.TAWK_API_KEY,user.id)});
     }
     if (req.method==='POST' && path==='/webhooks/tawk') {
